@@ -6,6 +6,7 @@ import '../../core/l10n/app_language.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../core/utils/store_policy.dart';
 
 /// A poster staff publish from the admin site: shown once when the member
 /// opens the app, until they press OK. The server remembers the OK, so a
@@ -37,6 +38,11 @@ class PosterGate {
       final poster = Map<String, dynamic>.from(raw);
       final id = poster['id']?.toString() ?? '';
       if (id.isEmpty || _shownThisSession.contains(id)) return;
+      // Offer codes are Razorpay-only; Apple sells iPhone plans at its own
+      // price, so a discount poster would promise something the iPhone app
+      // cannot give (App Store guideline 3.1.1).
+      final link = poster['link_route']?.toString() ?? '';
+      if (!canSellPlansHere && link.startsWith('/offers')) return;
       _shownThisSession.add(id);
       await showDialog<void>(
         context: context,

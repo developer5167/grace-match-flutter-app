@@ -21,6 +21,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/l10n/app_language.dart';
 import 'core/network/dio_client.dart';
 import 'core/network/socket_service.dart';
+import 'features/subscriptions/data/apple_store.dart';
 import 'features/auth/delete_account.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart' as ck;
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
@@ -144,6 +145,10 @@ Future<void> main() async {
   // second the caller hears ringing after the member picked up.
   di.sl<SocketService>().connect();
   CallManager.instance.start(di.sl<SocketService>());
+
+  // iPhone: Apple redelivers unfinished plan purchases at launch; they must
+  // find a listener before any screen opens.
+  AppleStore.instance.start();
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/constants/app_constants.dart';
 
@@ -63,6 +64,45 @@ class SubscriptionRepository {
     }
   }
 
+  /// Hands Apple's signed transaction to the server, which checks it with
+  /// Apple's certificates and activates the plan.
+  ///
+  /// [AppleVerifyResult.retry] means "do not finish this transaction with
+  /// Apple yet": the network failed, the member is signed out, the server is
+  /// not set up, or the product is not mapped to a plan. StoreKit redelivers
+  /// unfinished transactions, so nothing a member paid for is ever dropped.
+  Future<AppleVerifyResult> verifyApplePurchase(
+    String signedTransaction,
+  ) async {
+    try {
+      final response = await _dio.post(
+        ApiEndpoints.appleVerify,
+        data: {'signed_transaction': signedTransaction},
+      );
+      final body = _asMap(response.data);
+      return AppleVerifyResult(
+        ok: body['success'] == true,
+        retry: false,
+        activated:
+            body['success'] == true &&
+            body['already'] != true &&
+            body['expired'] != true,
+        message: body['message']?.toString(),
+      );
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      final body = _asMap(e.response?.data);
+      final retry =
+          status == null || status >= 500 || status == 401 || status == 422;
+      return AppleVerifyResult(
+        ok: false,
+        retry: retry,
+        activated: false,
+        message: body['message']?.toString(),
+      );
+    }
+  }
+
   Future<void> abandonOrder(String orderId) async {
     if (orderId.isEmpty) return;
     try {
@@ -107,4 +147,20 @@ List<Map<String, dynamic>> _parsePlanList(dynamic payload) {
     }
     return plan;
   }).toList();
+}
+
+class AppleVerifyResult {
+  final bool ok;
+  final bool retry;
+
+  /// A plan was switched on just now (not a repeat, not an ended term).
+  final bool activated;
+  final String? message;
+
+  const AppleVerifyResult({
+    required this.ok,
+    required this.retry,
+    required this.activated,
+    this.message,
+  });
 }

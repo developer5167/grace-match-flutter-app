@@ -13,6 +13,11 @@ import 'package:go_router/go_router.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/utils/store_policy.dart';
 import '../../calls/data/call_manager.dart';
+import '../data/apple_store.dart';
+import 'dart:async';
+import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/constants/app_constants.dart';
 
 class SubscriptionScreen extends StatefulWidget {
   /// Prefilled when the member arrived by tapping an offer, so they never have
@@ -43,16 +48,127 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   String? _couponError;
   bool _checking = false;
 
+  // ── iPhone: Apple In-App Purchase.
+  //
+  // Plans, terms and features come from the server (the admin panel); the
+  // price shown and charged is Apple's, from App Store Connect.
+  Map<String, ProductDetails> _appleProducts = {};
+  bool _appleLoaded = false;
+  String? _appleBuying; // product id with Apple's sheet open
+  bool _restoring = false;
+  StreamSubscription<AppleEvent>? _appleSub;
+
   @override
   void initState() {
     super.initState();
     context.read<SubscriptionBloc>().add(FetchPlansEvent());
+    if (sellsThroughApple) {
+      _appleSub = AppleStore.instance.events.listen(_onAppleEvent);
+    }
   }
 
   @override
   void dispose() {
+    _appleSub?.cancel();
     _couponCtl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadAppleProducts(List<Map<String, dynamic>> plans) async {
+    final ids = plans
+        .map((p) => p['apple_product_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    Map<String, ProductDetails> found = {};
+    try {
+      found = await AppleStore.instance.products(ids);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _appleProducts = found;
+      _appleLoaded = true;
+    });
+  }
+
+  void _snack(String text, {Color? color}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(text), backgroundColor: color));
+  }
+
+  void _onAppleEvent(AppleEvent e) {
+    if (!mounted) return;
+    final wasRestoring = _restoring;
+    setState(() {
+      if (e.outcome != AppleOutcome.pending) _appleBuying = null;
+      _restoring = false;
+    });
+    switch (e.outcome) {
+      case AppleOutcome.activated:
+        _snack(
+          tr('🎉 Premium Activated! Enjoy unlimited matches.'),
+          color: Colors.green,
+        );
+        _afterPlanChange(close: true);
+      case AppleOutcome.pending:
+        _snack(tr('Waiting for the purchase to be approved.'));
+      case AppleOutcome.cancelled:
+        break;
+      case AppleOutcome.unchanged:
+        if (wasRestoring) _snack(tr('Your purchases are up to date.'));
+      case AppleOutcome.later:
+        _snack(
+          tr(
+            'Payment received. Your plan will be activated shortly. If it does not appear, open this screen again or contact support.',
+          ),
+        );
+      case AppleOutcome.failed:
+        _snack(
+          e.message ?? tr('The purchase did not go through.'),
+          color: Colors.red,
+        );
+    }
+  }
+
+  void _afterPlanChange({bool close = false}) {
+    context.read<SubscriptionBloc>().add(FetchPlansEvent());
+    context.read<ProfileBloc>().add(
+      const FetchProfileEvent(silentRefresh: true),
+    );
+    CallManager.instance.entitlements(refresh: true);
+    if (close) {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (mounted) Navigator.of(context).maybePop();
+      });
+    }
+  }
+
+  Future<void> _buyWithApple(ProductDetails product) async {
+    AppHaptics.selection();
+    setState(() => _appleBuying = product.id);
+    try {
+      await AppleStore.instance.buy(product);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _appleBuying = null);
+      _snack(tr('The purchase did not go through.'), color: Colors.red);
+    }
+  }
+
+  Future<void> _restoreApple() async {
+    AppHaptics.selection();
+    setState(() => _restoring = true);
+    try {
+      await AppleStore.instance.restore();
+    } catch (_) {}
+    // Restore reports nothing at all when this Apple ID has no purchases.
+    Future.delayed(const Duration(seconds: 6), () {
+      if (mounted && _restoring) {
+        setState(() => _restoring = false);
+        _snack(tr('No purchases found to restore.'));
+      }
+    });
   }
 
   Future<void> _applyCoupon(String planId) async {
@@ -88,6 +204,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           setState(
             () => _cachedPlans = List<Map<String, dynamic>>.from(state.plans),
           );
+          if (sellsThroughApple) _loadAppleProducts(_cachedPlans);
         }
         if (state is PaymentProcessed) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -218,26 +335,25 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 // happens. Making somebody hunt through Settings while they
                 // are already annoyed is how a fixable problem becomes a
                 // refund request.
-                if (canSellPlansHere)
-                  Center(
-                    child: TextButton.icon(
-                      onPressed: () {
-                        AppHaptics.selection();
-                        context.push('/support/new?category=payment');
-                      },
-                      icon: const Icon(
-                        Icons.support_agent_rounded,
-                        size: 16,
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () {
+                      AppHaptics.selection();
+                      context.push('/support/new?category=payment');
+                    },
+                    icon: const Icon(
+                      Icons.support_agent_rounded,
+                      size: 16,
+                      color: AppColors.textSecondary,
+                    ),
+                    label: Text(
+                      tr('Problem with a payment?'),
+                      style: AppTextStyles.labelSmall.copyWith(
                         color: AppColors.textSecondary,
-                      ),
-                      label: Text(
-                        tr('Problem with a payment?'),
-                        style: AppTextStyles.labelSmall.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
                       ),
                     ),
                   ),
+                ),
                 const SizedBox(height: 24),
                 ...plans.map(
                   (plan) => Padding(
@@ -249,6 +365,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     ),
                   ),
                 ),
+                if (sellsThroughApple) _appleFooter(),
               ],
             ),
           ),
@@ -257,51 +374,60 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
-  /// iOS, like Spotify: plans are visible but changed outside the app. The sheet
-  /// neither sells nor links anywhere (App Store guideline 3.1.1).
-  void _showChangesOutsideApp() {
-    AppHaptics.selection();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surfaceHighest,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                tr('Plan changes happen outside the app'),
-                textAlign: TextAlign.center,
-                style: AppTextStyles.headlineSmall,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                tr(
-                  'All plan changes are handled through your GraceMatch account, outside the app.',
+  /// Restore, and what Apple's purchase means, under the plans (Apple asks
+  /// for both before the purchase button is pressed).
+  Widget _appleFooter() {
+    final muted = AppTextStyles.bodySmall.copyWith(
+      color: AppColors.textSecondary,
+    );
+    return Column(
+      children: [
+        TextButton(
+          onPressed: _restoring ? null : _restoreApple,
+          child: _restoring
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.gold,
+                  ),
+                )
+              : Text(
+                  tr('Restore purchases'),
+                  style: AppTextStyles.labelMedium.copyWith(
+                    color: AppColors.gold,
+                  ),
                 ),
-                textAlign: TextAlign.center,
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: () => Navigator.of(sheetContext).pop(),
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(160, 52),
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                ),
-                child: Text(tr('Got it')),
-              ),
-            ],
-          ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          tr(
+            'Payment is charged to your Apple ID when you confirm the purchase. Each plan is a one-time payment for the period shown and does not renew automatically.',
+          ),
+          textAlign: TextAlign.center,
+          style: muted,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            TextButton(
+              onPressed: () => context.push('/terms'),
+              child: Text(tr('Terms of Use'), style: muted),
+            ),
+            Text('·', style: muted),
+            TextButton(
+              onPressed: () => launchUrl(
+                Uri.parse('${AppConstants.siteUrl}/privacy'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Text(tr('Privacy Policy'), style: muted),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
     );
   }
 
@@ -569,7 +695,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         plan['is_free'] == true ||
         (num.tryParse(plan['price_inr']?.toString() ?? '') ?? 0) <= 0;
     final bool canPurchase = !isFree && plan['can_purchase'] != false;
-    final bool buttonDisabled = isProcessing || !canPurchase;
+    final String appleId = plan['apple_product_id']?.toString() ?? '';
+    final ProductDetails? appleProduct = sellsThroughApple
+        ? _appleProducts[appleId]
+        : null;
+    // iPhone: sold only when Apple knows the product.
+    final bool unavailableOnIphone =
+        sellsThroughApple && !isFree && appleProduct == null;
+    final bool appleBusy = sellsThroughApple && _appleBuying != null;
+    final bool buttonDisabled =
+        isProcessing || !canPurchase || unavailableOnIphone || appleBusy;
     final currentSub = plan['current_subscription'];
     final expiryText = currentSub is Map
         ? _formatExpiry(currentSub['expires_at'])
@@ -637,13 +772,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     ),
                   ],
                 ),
-                if (canSellPlansHere) ...[
+                if (canSellPlansHere || isFree || appleProduct != null) ...[
                   const SizedBox(height: 16),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        isFree ? 'Free' : _rupees(plan['price_inr']),
+                        isFree
+                            ? 'Free'
+                            : appleProduct != null
+                            ? appleProduct.price
+                            : _rupees(plan['price_inr']),
                         style: AppTextStyles.displayMedium,
                       ),
                       const SizedBox(width: 8),
@@ -746,8 +885,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   onPressed: buttonDisabled
                       ? null
                       : () {
-                          if (!canSellPlansHere) {
-                            _showChangesOutsideApp();
+                          if (sellsThroughApple) {
+                            if (appleProduct != null) {
+                              _buyWithApple(appleProduct);
+                            }
                             return;
                           }
                           final planId = plan['id'].toString();
@@ -768,7 +909,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     ),
                     minimumSize: const Size(double.infinity, 56),
                   ),
-                  child: isProcessing
+                  child:
+                      isProcessing ||
+                          _appleBuying == appleId && appleId.isNotEmpty
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -784,8 +927,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                     : tr('Included free'))
                               : isCurrentActive
                               ? tr('Current Plan')
-                              : !canSellPlansHere
-                              ? tr('Get started')
+                              : unavailableOnIphone
+                              ? (_appleLoaded
+                                    ? tr('Not available on iPhone yet')
+                                    : tr('Loading…'))
                               : (isPopular
                                     ? tr('Subscribe Now')
                                     : tr('Choose Plan')),

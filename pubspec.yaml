@@ -72,7 +72,8 @@ dependencies:
   flutter_webrtc: ^1.6.2+hotfix.3
   screen_protector: ^1.5.3
   flutter_callkit_incoming: ^3.1.6
-
+  in_app_purchase_storekit: ^0.4.17
+  in_app_purchase_platform_interface: ^1.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

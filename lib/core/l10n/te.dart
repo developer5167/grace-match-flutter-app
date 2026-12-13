@@ -904,4 +904,17 @@ const Map<String, String> teluguStrings = {
   "Add your denomination, church and marriage plans.":
       "మీ డినామినేషన్, చర్చి, వివాహ ప్రణాళిక జోడించండి.",
   "Open": "తెరవండి",
+  // Apple In-App Purchase (iPhone plans screen).
+  "Restore purchases": "కొనుగోళ్లను పునరుద్ధరించండి",
+  "Payment is charged to your Apple ID when you confirm the purchase. Each plan is a one-time payment for the period shown and does not renew automatically.":
+      "మీరు కొనుగోలును నిర్ధారించినప్పుడు మీ Apple ID నుండి చెల్లింపు తీసుకోబడుతుంది. ప్రతి ప్లాన్ చూపిన కాలానికి ఒక్కసారి చెల్లింపు, ఇది ఆటోమేటిక్‌గా పునరుద్ధరించబడదు.",
+  "Terms of Use": "వినియోగ నిబంధనలు",
+  "Not available on iPhone yet": "iPhoneలో ఇంకా అందుబాటులో లేదు",
+  "Loading…": "లోడ్ అవుతోంది…",
+  "Waiting for the purchase to be approved.": "కొనుగోలు ఆమోదం కోసం వేచి ఉంది.",
+  "Your purchases are up to date.": "మీ కొనుగోళ్లు తాజాగా ఉన్నాయి.",
+  "No purchases found to restore.": "పునరుద్ధరించడానికి కొనుగోళ్లు ఏవీ కనబడలేదు.",
+  "The purchase did not go through.": "కొనుగోలు పూర్తి కాలేదు.",
+  "Payment received. Your plan will be activated shortly. If it does not appear, open this screen again or contact support.":
+      "చెల్లింపు అందింది. మీ ప్లాన్ త్వరలో యాక్టివేట్ అవుతుంది. కనిపించకపోతే, ఈ స్క్రీన్‌ను మళ్లీ తెరవండి లేదా సపోర్ట్‌ను సంప్రదించండి.",
 };
